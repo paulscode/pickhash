@@ -1,7 +1,7 @@
 import { configJson } from './fileModels/config.json'
 import { i18n } from './i18n'
 import { sdk } from './sdk'
-import { uiPort } from './utils'
+import { bounded, unanswered, uiPort } from './utils'
 
 export const main = sdk.setupMain(async ({ effects }) => {
   console.info('Starting Pickhash...')
@@ -56,11 +56,14 @@ export const main = sdk.setupMain(async ({ effects }) => {
       },
       ready: {
         display: i18n('Pickhash Dashboard'),
-        fn: () =>
-          sdk.healthCheck.checkPortListening(effects, uiPort, {
-            successMessage: i18n('The Pickhash dashboard is ready'),
-            errorMessage: i18n('The Pickhash dashboard is not ready'),
-          }),
+        fn: bounded(
+          () =>
+            sdk.healthCheck.checkPortListening(effects, uiPort, {
+              successMessage: i18n('The Pickhash dashboard is ready'),
+              errorMessage: i18n('The Pickhash dashboard is not ready'),
+            }),
+          unanswered,
+        ),
       },
       requires: [],
     })
@@ -69,7 +72,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
       // the package, so this check reports reachability without ever failing.
       ready: {
         display: i18n('Rental API Reachable'),
-        fn: async () => {
+        fn: bounded(async () => {
           try {
             await mainSub.exec([
               'curl',
@@ -93,7 +96,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
               ),
             }
           }
-        },
+        }, unanswered),
       },
       requires: ['pickhash'],
     })
