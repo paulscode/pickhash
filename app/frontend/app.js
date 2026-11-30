@@ -1233,7 +1233,7 @@ if (typeof document !== 'undefined') document.addEventListener('alpine:init', ()
       return this.fxRates.find((c) => c.code === this.fxCode) || null;
     },
     // The remembered currency if the feed prices it now; otherwise dollars (BTCB2 needs only
-    // Neoxa for those), otherwise whatever is left. The preference itself is never overwritten.
+    // NonKYC or CoinCodex for those), otherwise whatever is left. The preference itself is never overwritten.
     get fxCode() {
       const has = (code) => this.fxRates.some((c) => c.code === code);
       if (has(this.fxSaved)) return this.fxSaved;
@@ -1357,23 +1357,26 @@ if (typeof document !== 'undefined') document.addEventListener('alpine:init', ()
       // A failed BTC side means CoinGecko AND its mempool.space fallback both failed.
       const btcHeld = this.fxSources && this.fxSources.btc ? this.fxSources.btc.source : 'CoinGecko';
       const btcSrc = btcHeld === 'CoinGecko' ? 'CoinGecko/mempool.space' : btcHeld;
+      // Likewise a failed BLAKE2b side means NonKYC AND its CoinCodex stand-in both failed.
+      const b2Held = this.fxSources && this.fxSources.btcb2 ? this.fxSources.btcb2.source : 'NonKYC';
+      const b2Src = b2Held === 'NonKYC' ? 'NonKYC/CoinCodex' : b2Held;
       const retry = ' Retrying every minute.';
       let msg = '';
       if (st === 'down') {
         msg = this.fxFailed && !this.fxRates.length
           ? 'Converter unavailable — Pickhash couldn’t be reached for rates.'
-          : `Converter unavailable — no BTC price (${btcSrc}: ${this.fxWhy('btc')}) and no BLAKE2b price (Neoxa: ${this.fxWhy('btcb2')}).`;
+          : `Converter unavailable — no BTC price (${btcSrc}: ${this.fxWhy('btc')}) and no BLAKE2b price (${b2Src}: ${this.fxWhy('btcb2')}).`;
         return msg + retry;
       }
       if (st === 'partial') {
         msg = row.btcb2 == null
-          ? `BLAKE2b price unavailable (Neoxa: ${this.fxWhy('btcb2')}) — SHA256 sats ↔ ${row.label} still works.`
+          ? `BLAKE2b price unavailable (${b2Src}: ${this.fxWhy('btcb2')}) — SHA256 sats ↔ ${row.label} still works.`
           : `BTC price unavailable (${btcSrc}: ${this.fxWhy('btc')}) — BLAKE2b sats ↔ ${row.label} still works.`;
         msg += retry;
       } else if (st === 'stale') {
         const who = [];
         if (this.fxSources && this.fxSources.btc && this.fxSources.btc.stale) who.push(`${btcSrc} ${this.fxWhy('btc')}`);
-        if (this.fxSources && this.fxSources.btcb2 && this.fxSources.btcb2.stale) who.push(`Neoxa ${this.fxWhy('btcb2')}`);
+        if (this.fxSources && this.fxSources.btcb2 && this.fxSources.btcb2.stale) who.push(`${b2Src} ${this.fxWhy('btcb2')}`);
         if (this.fxFailed) who.push('Pickhash unreachable');
         msg = `Showing rates from ${fxAgeText(this.fxAgeSec) || 'earlier'} — ${who.join(', ')}.` + retry;
       }
@@ -1464,11 +1467,11 @@ if (typeof document !== 'undefined') document.addEventListener('alpine:init', ()
     get fxSourceLine() {
       const s = this.fxSources;
       if (!s) return '';
-      return `via ${s.btc ? s.btc.source : 'CoinGecko'} · Neoxa ${s.btcb2 ? s.btcb2.pair : 'BTCB2/USDC'}`;
+      return `via ${s.btc ? s.btc.source : 'CoinGecko'} · ${s.btcb2 ? s.btcb2.source : 'NonKYC'} ${s.btcb2 ? s.btcb2.pair : 'BTCB2/USDT'}`;
     },
     get fxSourceTitle() {
       const src = this.fxSources && this.fxSources.btc ? this.fxSources.btc.source : 'CoinGecko';
-      return `BTCB2 is priced on Neoxa's BTCB2/USDC market (USDC taken as a dollar) and carried into other currencies with ${src}'s exchange rates, which also price BTC. The two sats amounts convert through fiat, so all three always agree. Tip: type 2.5k, 3m or 1e6.`;
+      return `BTCB2 is priced on NonKYC's BTCB2/USDT market (USDT taken as a dollar), or from CoinCodex while NonKYC can't be read, and carried into other currencies with ${src}'s exchange rates, which also price BTC. The two sats amounts convert through fiat, so all three always agree. Tip: type 2.5k, 3m or 1e6.`;
     },
     fmtDurationHours(h) {
       if (h == null || !(h > 0)) return '—';

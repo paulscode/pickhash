@@ -2,9 +2,9 @@
 /*
  * The header converter: SHA256 sats <-> BLAKE2b sats <-> fiat.
  *
- * Rates follow the BLAKE2b Sparrow wallet's method (Neoxa's BTCB2/USDC for BTCB2,
- * CoinGecko for BTC and for carrying dollars into other currencies), with
- * mempool.space as a fallback for the BTC side. What matters most here is how it
+ * Rates follow the BLAKE2b Sparrow wallet's method (NonKYC's BTCB2/USDT for BTCB2,
+ * CoinGecko for BTC and for carrying dollars into other currencies), with CoinCodex
+ * as a fallback for the BLAKE2b side and mempool.space for the BTC side. What matters most here is how it
  * fails: a missing price must read as unavailable, never as zero or as a wrong
  * currency, and one source going down must not take the other side with it.
  */
@@ -29,7 +29,8 @@ const realGetRates = fx.getRates;
 
 // --- fixtures in the shape each feed returns ------------------------------------
 
-const NEOXA = { BTCB2_USDC: { last_price: 368.12, lowest_ask: 371.9, highest_bid: 366.8 }, BTCB2_USDT: { last_price: 368.03 } };
+const NONKYC = { symbol: 'BTCB2/USDT', lastPrice: '368.12', bestBid: '366.8', bestAsk: '371.9', isActive: true, isPaused: false };
+const COINCODEX = { symbol: 'BTCB21', slug: 'bitcoin-blake2b', display_symbol: 'XBT', last_price_usd: 367.5 };
 const COINGECKO = {
   rates: {
     btc: { name: 'Bitcoin', unit: 'BTC', value: 1, type: 'crypto' },
@@ -56,18 +57,22 @@ function fakeFetch(routes) {
   fn.calls = calls;
   return fn;
 }
-const ALL_UP = { neoxa: NEOXA, coingecko: COINGECKO, mempool: MEMPOOL };
+const ALL_UP = { nonkyc: NONKYC, coincodex: COINCODEX, coingecko: COINGECKO, mempool: MEMPOOL };
 const row = (rates, code) => rates.currencies.find((c) => c.code === code);
 
 beforeEach(() => fx._reset());
 
 // --- parsing ----------------------------------------------------------------------
 
-test('BTCB2 is read from the USDC market, and a never-traded zero is no price at all', () => {
-  assert.equal(fx.parseNeoxa(NEOXA), 368.12);
-  assert.equal(fx.parseNeoxa({ BTCB2_USDC: { last_price: 0 } }), null, 'zero would read as "worthless"');
-  assert.equal(fx.parseNeoxa({ BTCB2_USDT: { last_price: 368 } }), null, 'only the deep pair is used');
-  assert.equal(fx.parseNeoxa(null), null);
+test('BTCB2 is read from the USDT market while it trades, and a never-traded zero is no price at all', () => {
+  assert.equal(fx.parseNonKYC(NONKYC), 368.12);
+  assert.equal(fx.parseNonKYC({ ...NONKYC, lastPrice: '0' }), null, 'zero would read as "worthless"');
+  assert.equal(fx.parseNonKYC({ ...NONKYC, symbol: 'BTCB2/BTC' }), null, 'only the dollar pair is used');
+  assert.equal(fx.parseNonKYC({ ...NONKYC, isPaused: true }), null, 'a paused market is no price');
+  assert.equal(fx.parseNonKYC({ ...NONKYC, isActive: false }), null);
+  assert.equal(fx.parseNonKYC(null), null);
+  assert.equal(fx.parseCoinCodex(COINCODEX), 367.5);
+  assert.equal(fx.parseCoinCodex({ symbol: 'BTCB2', slug: 'bitcoin-avalanche-bridged-btc-b', last_price_usd: 58800 }), null, 'CoinCodex\'s own BTCB2 is another coin');
   assert.equal(fx.validPrice('368.5'), 368.5);
   assert.equal(fx.validPrice(NaN), null);
 });
@@ -97,7 +102,7 @@ test('BTCB2 is carried into other currencies by the ratio of two fiat quotes onl
   assert.equal(t[0].code, 'usd', 'common currencies lead the picker');
 });
 
-test('with no BTC side, dollars are still offered: they need nothing but Neoxa', () => {
+test('with no BTC side, dollars are still offered: they need nothing but NonKYC', () => {
   const t = fx.buildTable(368.12, null);
   assert.deepEqual(t, [{ code: 'usd', name: 'US Dollar', btc: null, btcb2: 368.12 }]);
 });
@@ -130,7 +135,7 @@ test('upstream is hit at most once a minute, however many pages ask', async () =
 });
 
 test('CoinGecko down: BTC falls back to mempool.space, and the source says so', async () => {
-  const f = fakeFetch({ neoxa: NEOXA, coingecko: { status: 429 }, mempool: MEMPOOL });
+  const f = fakeFetch({ nonkyc: NONKYC, coingecko: { status: 429 }, mempool: MEMPOOL });
   const r = await realGetRates({ fetchImpl: f, now: 1_000_000 });
   assert.equal(r.sources.btc.ok, true);
   assert.equal(r.sources.btc.source, 'mempool.space');
@@ -138,8 +143,17 @@ test('CoinGecko down: BTC falls back to mempool.space, and the source says so', 
   assert.ok(row(r, 'gbp'), 'the fallback\'s currencies are offered');
 });
 
-test('Neoxa down: the SHA256 side keeps working and the BLAKE2b side reports why', async () => {
-  const f = fakeFetch({ neoxa: new Error('ECONNREFUSED'), coingecko: COINGECKO });
+test('NonKYC down: CoinCodex stands in, and the source says so', async () => {
+  const f = fakeFetch({ nonkyc: new Error('ECONNREFUSED'), coincodex: COINCODEX, coingecko: COINGECKO });
+  const r = await realGetRates({ fetchImpl: f, now: 1_000_000 });
+  assert.equal(r.sources.btcb2.ok, true);
+  assert.equal(r.sources.btcb2.source, 'CoinCodex');
+  assert.equal(r.sources.btcb2.pair, 'XBT/USD');
+  assert.equal(row(r, 'usd').btcb2, 367.5);
+});
+
+test('NonKYC and CoinCodex down: the SHA256 side keeps working and the BLAKE2b side reports why', async () => {
+  const f = fakeFetch({ nonkyc: new Error('ECONNREFUSED'), coincodex: new Error('ETIMEDOUT'), coingecko: COINGECKO });
   const r = await realGetRates({ fetchImpl: f, now: 1_000_000 });
   assert.equal(r.sources.btcb2.ok, false);
   assert.equal(r.sources.btcb2.error, 'unreachable');

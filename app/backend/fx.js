@@ -6,10 +6,12 @@
  * The method follows the BLAKE2b Sparrow wallet's, which worked through the same
  * traps first:
  *
- *   - BTCB2 in dollars comes from Neoxa's BTCB2_USDC market, its deepest by a wide
- *     margin, with USDC taken as a dollar. NOT from BTCB2_BTC times an outside BTC
- *     price: Neoxa's own BTC market is thin enough to drift several percent from the
- *     wider one, and that construction counts the gap twice.
+ *   - BTCB2 in dollars comes from NonKYC's BTCB2_USDT market, with USDT taken as a
+ *     dollar, or from CoinCodex's price for the coin while NonKYC can't be read or has
+ *     paused the market. NOT from BTCB2_BTC times an outside BTC price: a thin BTC
+ *     market can drift several percent from the wider one, and that construction
+ *     counts the gap twice. (Until the Neoxa exchange was breached and closed in
+ *     November 2026, the price came from its BTCB2_USDC market.)
  *   - Every other currency is reached through CoinGecko's exchange-rate table, which
  *     quotes one BTC in each fiat. Only the RATIO of two of its quotes touches the
  *     BTCB2 price (BTC in EUR / BTC in USD = EUR per USD), so CoinGecko's opinion of
@@ -27,11 +29,14 @@
  * a converter someone is using.
  */
 
-const NEOXA_URL = 'https://neoxa.exchange/api/v1/cmc/ticker';
+const NONKYC_URL = 'https://api.nonkyc.io/api/v2/market/getbysymbol/BTCB2_USDT';
+// CoinCodex lists BTCB2 as BTCB21 (shown as XBT); its own "BTCB2" is another coin, so
+// the answer's slug is checked too.
+const COINCODEX_URL = 'https://coincodex.com/api/coincodex/get_coin/BTCB21';
+const COINCODEX_SLUG = 'bitcoin-blake2b';
 const COINGECKO_URL = 'https://api.coingecko.com/api/v3/exchange_rates';
 const MEMPOOL_URL = 'https://mempool.space/api/v1/prices';
 
-const BTCB2_USD_PAIR = 'BTCB2_USDC';
 const REFRESH_MS = 60 * 1000;
 const STALE_MS = 15 * 60 * 1000;   // past this, an old rate is worse than none
 const TIMEOUT_MS = 8000;
@@ -51,11 +56,21 @@ function validPrice(v) {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : null;
 }
 
-/** BTCB2 in dollars from Neoxa's ticker feed, or null. */
-function parseNeoxa(json) {
-  const t = json && typeof json === 'object' ? json[BTCB2_USD_PAIR] : null;
-  return t ? validPrice(t.last_price) : null;
+/** BTCB2 in dollars from NonKYC's BTCB2_USDT market, or null unless it is trading. */
+function parseNonKYC(json) {
+  if (!json || typeof json !== 'object' || json.symbol !== 'BTCB2/USDT') return null;
+  if (json.isActive !== true || json.isPaused === true) return null;
+  return validPrice(json.lastPrice);
 }
+
+/** BTCB2 in dollars from CoinCodex, or null unless the answer is for this coin. */
+function parseCoinCodex(json) {
+  if (!json || typeof json !== 'object' || json.slug !== COINCODEX_SLUG) return null;
+  return validPrice(json.last_price_usd);
+}
+
+// Where BTCB2's price is read, as the converter names it.
+const BTCB2_PAIRS = { NonKYC: 'BTCB2/USDT', CoinCodex: 'XBT/USD' };
 
 /** { btc: {code: BTC price in that fiat}, names: {code: name} } from CoinGecko, or null. */
 function parseCoinGecko(json) {
@@ -89,7 +104,7 @@ function parseMempool(json) {
  * The per-currency table the converter works from: one BTC and one BTCB2 in each fiat.
  *
  * A currency is listed when at least one side prices in it. Dollars are always listed
- * when BTCB2 has a price, since that needs nothing but Neoxa: a CoinGecko outage must
+ * when BTCB2 has a price, since that needs nothing but NonKYC or CoinCodex: a CoinGecko outage must
  * not take away the one currency that still works.
  */
 function buildTable(btcb2Usd, btcSide) {
@@ -137,7 +152,7 @@ async function fetchJson(url, fetchImpl) {
  */
 function freshState() {
   return {
-    btcb2: { value: null, at: 0, error: null, source: 'Neoxa' },
+    btcb2: { value: null, at: 0, error: null, source: 'NonKYC' },
     btc: { value: null, at: 0, error: null, source: 'CoinGecko' },
     attemptAt: 0,
     inflight: null,
@@ -147,11 +162,15 @@ let state = freshState();
 
 async function refresh(fetchImpl, nowMs) {
   state.attemptAt = nowMs;
-  const b2 = fetchJson(NEOXA_URL, fetchImpl).then((j) => {
-    const v = parseNeoxa(j);
+  const b2 = fetchJson(NONKYC_URL, fetchImpl).then((j) => {
+    const v = parseNonKYC(j);
     if (v == null) { const e = new Error('no_price'); e.reason = 'no_price'; throw e; }
-    return v;
-  });
+    return { value: v, source: 'NonKYC' };
+  }).catch((primaryErr) => fetchJson(COINCODEX_URL, fetchImpl).then((j) => {
+    const v = parseCoinCodex(j);
+    if (v == null) throw primaryErr;
+    return { value: v, source: 'CoinCodex' };
+  }).catch(() => { throw primaryErr; }));   // report NonKYC's reason; CoinCodex is a stand-in
   const btc = fetchJson(COINGECKO_URL, fetchImpl).then((j) => {
     const v = parseCoinGecko(j);
     if (!v) { const e = new Error('no_price'); e.reason = 'bad_response'; throw e; }
@@ -163,7 +182,7 @@ async function refresh(fetchImpl, nowMs) {
   }).catch(() => { throw primaryErr; }));   // report the primary's reason; the fallback is a bonus
 
   const [r1, r2] = await Promise.allSettled([b2, btc]);
-  if (r1.status === 'fulfilled') state.btcb2 = { value: r1.value, at: nowMs, error: null, source: 'Neoxa' };
+  if (r1.status === 'fulfilled') state.btcb2 = { value: r1.value.value, at: nowMs, error: null, source: r1.value.source };
   else state.btcb2 = { ...state.btcb2, error: r1.reason.reason || 'unreachable' };
   if (r2.status === 'fulfilled') state.btc = { value: r2.value.value, at: nowMs, error: null, source: r2.value.source };
   else state.btc = { ...state.btc, error: r2.reason.reason || 'unreachable' };
@@ -204,7 +223,7 @@ async function getRates({ fetchImpl = fetch, now = Date.now() } = {}) {
   return {
     currencies: buildTable(b2.value, btc.value),
     sources: {
-      btcb2: { ...b2.status, pair: 'BTCB2/USDC' },
+      btcb2: { ...b2.status, pair: BTCB2_PAIRS[state.btcb2.source] || 'BTCB2/USDT' },
       btc: btc.status,
     },
     refresh_seconds: REFRESH_MS / 1000,
@@ -222,6 +241,6 @@ function _reset() { state = freshState(); }
 module.exports = {
   getRates, normalizeCode,
   // pure helpers, exported for tests
-  validPrice, parseNeoxa, parseCoinGecko, parseMempool, buildTable,
+  validPrice, parseNonKYC, parseCoinCodex, parseCoinGecko, parseMempool, buildTable,
   REFRESH_MS, STALE_MS, _reset,
 };
