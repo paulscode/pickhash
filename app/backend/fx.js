@@ -70,7 +70,7 @@ function parseCoinCodex(json) {
 }
 
 // Where BTCB2's price is read, as the converter names it.
-const BTCB2_PAIRS = { NonKYC: 'BTCB2/USDT', CoinCodex: 'XBT/USD' };
+const BTCB2_PAIRS = { NonKYC: 'BTCB2/USDT', CoinCodex: 'BTCB21/USD' };
 
 /** { btc: {code: BTC price in that fiat}, names: {code: name} } from CoinGecko, or null. */
 function parseCoinGecko(json) {
@@ -183,7 +183,8 @@ async function refresh(fetchImpl, nowMs) {
 
   const [r1, r2] = await Promise.allSettled([b2, btc]);
   if (r1.status === 'fulfilled') state.btcb2 = { value: r1.value.value, at: nowMs, error: null, source: r1.value.source };
-  else state.btcb2 = { ...state.btcb2, error: r1.reason.reason || 'unreachable' };
+  // Both failed: the reason is NonKYC's, so the source named with it is too.
+  else state.btcb2 = { ...state.btcb2, error: r1.reason.reason || 'unreachable', source: 'NonKYC' };
   if (r2.status === 'fulfilled') state.btc = { value: r2.value.value, at: nowMs, error: null, source: r2.value.source };
   else state.btc = { ...state.btc, error: r2.reason.reason || 'unreachable' };
 }

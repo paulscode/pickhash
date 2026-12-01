@@ -148,7 +148,7 @@ test('NonKYC down: CoinCodex stands in, and the source says so', async () => {
   const r = await realGetRates({ fetchImpl: f, now: 1_000_000 });
   assert.equal(r.sources.btcb2.ok, true);
   assert.equal(r.sources.btcb2.source, 'CoinCodex');
-  assert.equal(r.sources.btcb2.pair, 'XBT/USD');
+  assert.equal(r.sources.btcb2.pair, 'BTCB21/USD');
   assert.equal(row(r, 'usd').btcb2, 367.5);
 });
 
