@@ -2,7 +2,7 @@
 /*
  * The header converter: SHA256 sats <-> BLAKE2b sats <-> fiat.
  *
- * Rates follow the BLAKE2b Sparrow wallet's method (NonKYC's BTCB2/USDT for BTCB2,
+ * Rates follow the BLAKE2b Sparrow wallet's method (NonKYC's XBT/USDT for BTCB2,
  * CoinGecko for BTC and for carrying dollars into other currencies), with CoinCodex
  * as a fallback for the BLAKE2b side and mempool.space for the BTC side. What matters most here is how it
  * fails: a missing price must read as unavailable, never as zero or as a wrong
@@ -29,7 +29,7 @@ const realGetRates = fx.getRates;
 
 // --- fixtures in the shape each feed returns ------------------------------------
 
-const NONKYC = { symbol: 'BTCB2/USDT', lastPrice: '368.12', bestBid: '366.8', bestAsk: '371.9', isActive: true, isPaused: false };
+const NONKYC = { symbol: 'XBT/USDT', primaryName: 'Bitcoin Blake2B', primaryTicker: 'XBT', lastPrice: '368.12', bestBid: '366.8', bestAsk: '371.9', isActive: true, isPaused: false };
 const COINCODEX = { symbol: 'BTCB21', slug: 'bitcoin-blake2b', display_symbol: 'XBT', last_price_usd: 367.5 };
 const COINGECKO = {
   rates: {
@@ -67,7 +67,8 @@ beforeEach(() => fx._reset());
 test('BTCB2 is read from the USDT market while it trades, and a never-traded zero is no price at all', () => {
   assert.equal(fx.parseNonKYC(NONKYC), 368.12);
   assert.equal(fx.parseNonKYC({ ...NONKYC, lastPrice: '0' }), null, 'zero would read as "worthless"');
-  assert.equal(fx.parseNonKYC({ ...NONKYC, symbol: 'BTCB2/BTC' }), null, 'only the dollar pair is used');
+  assert.equal(fx.parseNonKYC({ ...NONKYC, symbol: 'XBT/BTC' }), null, 'only the dollar pair is used');
+  assert.equal(fx.parseNonKYC({ ...NONKYC, symbol: 'BTCB2/USDT' }), null, 'the old symbol is not this coin any more');
   assert.equal(fx.parseNonKYC({ ...NONKYC, isPaused: true }), null, 'a paused market is no price');
   assert.equal(fx.parseNonKYC({ ...NONKYC, isActive: false }), null);
   assert.equal(fx.parseNonKYC(null), null);
@@ -149,6 +150,17 @@ test('NonKYC down: CoinCodex stands in, and the source says so', async () => {
   assert.equal(r.sources.btcb2.ok, true);
   assert.equal(r.sources.btcb2.source, 'CoinCodex');
   assert.equal(r.sources.btcb2.pair, 'BTCB21/USD');
+  assert.equal(row(r, 'usd').btcb2, 367.5);
+});
+
+test('a NonKYC market counts only if it names this coin; otherwise CoinCodex stands in', async () => {
+  assert.equal(fx.parseNonKYC({ ...NONKYC, primaryName: 'BITCOIN BLAKE2B' }), 368.12, 'case does not matter');
+  assert.equal(fx.parseNonKYC({ ...NONKYC, primaryName: 'Some Other Coin' }), null, 'another coin under the same symbol');
+  assert.equal(fx.parseNonKYC({ ...NONKYC, primaryName: undefined }), null, 'no name, no price');
+  assert.equal(fx.parseNonKYC({ ...NONKYC, primaryName: 42 }), null);
+  const f = fakeFetch({ nonkyc: { ...NONKYC, primaryName: 'Some Other Coin' }, coincodex: COINCODEX, coingecko: COINGECKO });
+  const r = await realGetRates({ fetchImpl: f, now: 1_000_000 });
+  assert.equal(r.sources.btcb2.source, 'CoinCodex');
   assert.equal(row(r, 'usd').btcb2, 367.5);
 });
 

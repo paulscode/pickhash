@@ -1467,11 +1467,11 @@ if (typeof document !== 'undefined') document.addEventListener('alpine:init', ()
     get fxSourceLine() {
       const s = this.fxSources;
       if (!s) return '';
-      return `via ${s.btc ? s.btc.source : 'CoinGecko'} · ${s.btcb2 ? s.btcb2.source : 'NonKYC'} ${s.btcb2 ? s.btcb2.pair : 'BTCB2/USDT'}`;
+      return `via ${s.btc ? s.btc.source : 'CoinGecko'} · ${s.btcb2 ? s.btcb2.source : 'NonKYC'} ${s.btcb2 ? s.btcb2.pair : 'XBT/USDT'}`;
     },
     get fxSourceTitle() {
       const src = this.fxSources && this.fxSources.btc ? this.fxSources.btc.source : 'CoinGecko';
-      return `BTCB2 is priced on NonKYC's BTCB2/USDT market (USDT taken as a dollar), or from CoinCodex while NonKYC can't be read, and carried into other currencies with ${src}'s exchange rates, which also price BTC. The two sats amounts convert through fiat, so all three always agree. Tip: type 2.5k, 3m or 1e6.`;
+      return `BTCB2 is priced on NonKYC's XBT/USDT market (XBT is NonKYC's ticker for BTCB2; USDT taken as a dollar), or from CoinCodex while NonKYC can't be read, and carried into other currencies with ${src}'s exchange rates, which also price BTC. The two sats amounts convert through fiat, so all three always agree. Tip: type 2.5k, 3m or 1e6.`;
     },
     fmtDurationHours(h) {
       if (h == null || !(h > 0)) return '—';

@@ -6,9 +6,12 @@
  * The method follows the BLAKE2b Sparrow wallet's, which worked through the same
  * traps first:
  *
- *   - BTCB2 in dollars comes from NonKYC's BTCB2_USDT market, with USDT taken as a
+ *   - BTCB2 in dollars comes from NonKYC's XBT_USDT market, with USDT taken as a
  *     dollar, or from CoinCodex's price for the coin while NonKYC can't be read or has
- *     paused the market. NOT from BTCB2_BTC times an outside BTC price: a thin BTC
+ *     paused the market. NonKYC renamed the coin's ticker from BTCB2 to XBT on
+ *     2026-12-01 (same market); the old BTCB2_ symbols are never asked for, since
+ *     NonKYC could give them to another coin, and its answer counts only if it names
+ *     the coin "Bitcoin Blake2B". NOT from XBT_BTC times an outside BTC price: a thin BTC
  *     market can drift several percent from the wider one, and that construction
  *     counts the gap twice. (Until the Neoxa exchange was breached and closed in
  *     November 2026, the price came from its BTCB2_USDC market.)
@@ -29,7 +32,9 @@
  * a converter someone is using.
  */
 
-const NONKYC_URL = 'https://api.nonkyc.io/api/v2/market/getbysymbol/BTCB2_USDT';
+const NONKYC_URL = 'https://api.nonkyc.io/api/v2/market/getbysymbol/XBT_USDT';
+const NONKYC_SYMBOL = 'XBT/USDT';
+const NONKYC_COIN_NAME = 'bitcoin blake2b';   // NonKYC's primaryName, compared in lower case
 // CoinCodex lists BTCB2 as BTCB21 (shown as XBT); its own "BTCB2" is another coin, so
 // the answer's slug is checked too.
 const COINCODEX_URL = 'https://coincodex.com/api/coincodex/get_coin/BTCB21';
@@ -56,9 +61,10 @@ function validPrice(v) {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : null;
 }
 
-/** BTCB2 in dollars from NonKYC's BTCB2_USDT market, or null unless it is trading. */
+/** BTCB2 in dollars from NonKYC's XBT_USDT market, or null unless it is trading and is this coin. */
 function parseNonKYC(json) {
-  if (!json || typeof json !== 'object' || json.symbol !== 'BTCB2/USDT') return null;
+  if (!json || typeof json !== 'object' || json.symbol !== NONKYC_SYMBOL) return null;
+  if (typeof json.primaryName !== 'string' || json.primaryName.toLowerCase() !== NONKYC_COIN_NAME) return null;
   if (json.isActive !== true || json.isPaused === true) return null;
   return validPrice(json.lastPrice);
 }
@@ -70,7 +76,7 @@ function parseCoinCodex(json) {
 }
 
 // Where BTCB2's price is read, as the converter names it.
-const BTCB2_PAIRS = { NonKYC: 'BTCB2/USDT', CoinCodex: 'BTCB21/USD' };
+const BTCB2_PAIRS = { NonKYC: 'XBT/USDT', CoinCodex: 'BTCB21/USD' };
 
 /** { btc: {code: BTC price in that fiat}, names: {code: name} } from CoinGecko, or null. */
 function parseCoinGecko(json) {
@@ -224,7 +230,7 @@ async function getRates({ fetchImpl = fetch, now = Date.now() } = {}) {
   return {
     currencies: buildTable(b2.value, btc.value),
     sources: {
-      btcb2: { ...b2.status, pair: BTCB2_PAIRS[state.btcb2.source] || 'BTCB2/USDT' },
+      btcb2: { ...b2.status, pair: BTCB2_PAIRS[state.btcb2.source] || 'XBT/USDT' },
       btc: btc.status,
     },
     refresh_seconds: REFRESH_MS / 1000,
